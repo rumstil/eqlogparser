@@ -23,8 +23,6 @@ namespace LogSync
         //private readonly SynchronizationContext syncContext;
         private CancellationTokenSource cancellationSource;
         private SpellParser spells;
-        private ConcurrentQueue<FightInfo> fightsQueue;
-        private ConcurrentQueue<LootInfo> lootQueue;
         private List<FightInfo> fightList;
         private List<FightInfo> fightListSearchResults;
         private Dictionary<string, string> fightStatus;
@@ -39,13 +37,10 @@ namespace LogSync
             //config = new XmlConfigAdapter();
             spells = new SpellParser();
             //parser.MinDate = DateTime.Parse("2020-09-27");
-            fightsQueue = new ConcurrentQueue<FightInfo>();
-            lootQueue = new ConcurrentQueue<LootInfo>();
             fightList = new List<FightInfo>(2000);
             fightStatus = new Dictionary<string, string>();
             lootList = new List<LootInfo>();
             uploader = new Uploader(LogInfo);
-            _ = ProcessEventsAsync();
         }
 
         private void MainForm_Shown(object sender, EventArgs e)
@@ -121,11 +116,11 @@ namespace LogSync
             if (!uploader.IsReady)
             {
                 // to avoid reentrancy issues we should probably abort after creating a continuation
-                _ = await uploader.Hello(config);
+                await uploader.Hello(config);
                 return;
             }
 
-            _ = UploadLoot();
+            await UploadLoot();
 
             var selected = GetSelectedListViewFights();
             if (selected.Count == 0)
@@ -142,7 +137,7 @@ namespace LogSync
 
             foreach (var f in selected)
             {
-                _ = UploadFight(f);
+                await UploadFight(f);
                 // throttle uploads if sending a large batch
                 if (selected.Count > 10)
                     await Task.Delay(500);
@@ -384,12 +379,11 @@ namespace LogSync
             charTracker.ImportPlayers(config.Read("chars:" + open.Server));
 
             var fightTracker = new FightTracker(spells, charTracker);
-            fightTracker.OnFightFinished += x => fightsQueue.Enqueue(x);
-            fightTracker.AddTemplateFromResource();
+            fightTracker.OnFightFinished += x => BeginInvoke(() => AddFight(x));
             fightTracker.HandleEvent(open);
             
             var lootTracker = new LootTracker();
-            lootTracker.OnLoot += x => lootQueue.Enqueue(x);
+            lootTracker.OnLoot += x => BeginInvoke(() => AddLoot(x));
             lootTracker.HandleEvent(open);
 
             // reset UI
@@ -411,7 +405,8 @@ namespace LogSync
                     charTracker.HandleEvent(who);
             }
 
-            // this handler runs in a background thread 
+            // all tracker processing in this handler runs in a background thread 
+            // and any UI access must be marshalled to the main thread (Invoke/BeginInvoke)
             Action<string> handler = line =>
             {
                 try
@@ -500,31 +495,6 @@ namespace LogSync
             }
         }
         */
-
-        /// <summary>
-        /// Copy data from the background queues to the main UI.
-        /// </summary>
-        private async Task ProcessEventsAsync()
-        {
-            while (true)
-            {
-                try
-                {
-                    while (fightsQueue.TryDequeue(out FightInfo f))
-                        AddFight(f);
-
-                    while (lootQueue.TryDequeue(out LootInfo l))
-                        AddLoot(l);
-
-                }
-                catch (Exception ex)
-                {
-                    LogInfo(ex.Message);
-                }
-
-                await Task.Delay(200);
-            }
-        }
 
         private void AddFight(FightInfo f)
         {
@@ -664,13 +634,17 @@ namespace LogSync
 
         private async Task<bool> UploadLoot()
         {
-            if (!uploader.IsReady || lootList.Count == 0)
+            if (!uploader.IsReady)
                 return false;
 
-            // clone the list since we aren't awaiting the response
-            var copy = lootList.ToList();
-            lootList = new List<LootInfo>();
-            return await uploader.UploadLoot(copy);
+            if (lootList.Count == 0)
+                return true;
+
+            var result = await uploader.UploadLoot(lootList);
+            if (result)
+                lootList.Clear();
+
+            return result;
         }
 
         private async Task<bool> UploadFight(FightInfo f)

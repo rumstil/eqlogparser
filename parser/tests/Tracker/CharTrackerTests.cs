@@ -198,6 +198,14 @@ namespace EQLogParserTests.Tracker
         }
 
         [Fact]
+        public void Ignore_Hit_From_Dead_Caster()
+        {
+            var chars = new CharTracker();
+            chars.HandleEvent(new LogHitEvent() { Source = null, Target = "Rumstil", Amount = 100 });
+            // assert - no exception triggered
+        }
+
+        [Fact]
         public void ExportPlayers()
         {
             var spells = new FakeSpellParser();

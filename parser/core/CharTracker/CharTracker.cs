@@ -308,7 +308,7 @@ namespace EQLogParser
                 }
             }
 
-            if (e is LogHitEvent hit)
+            if (e is LogHitEvent hit && !String.IsNullOrEmpty(hit.Source))
             {
                 var target = GetOrAdd(hit.Target);
                 var source = GetOrAdd(hit.Source);
@@ -329,9 +329,9 @@ namespace EQLogParser
                 if (hit.Type == "shoot" && (hit.Mod & LogEventMod.Double_Bow_Shot) != 0)
                     source.Class = ClassesMaskShort.RNG.ToString();
 
-                if (hit.Spell != null)
+                if (hit.Spell != null && Spells != null)
                 {
-                    var spell = Spells?.GetSpell(hit.Spell);
+                    var spell = Spells.GetSpell(hit.Spell);
 
                     // procs/clicks could misidentify the class
                     if (spell?.ClassesCount == 1 && IsProbablyNotClickOrProc(spell))

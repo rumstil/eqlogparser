@@ -411,15 +411,23 @@ namespace LogSync
                     charTracker.HandleEvent(who);
             }
 
-            // this handler runs in a background thread and must be threadsafe
+            // this handler runs in a background thread 
             Action<string> handler = line =>
             {
-                var e = parser.ParseLine(line);
-                if (e != null)
+                try
                 {
-                    charTracker.HandleEvent(e);
-                    fightTracker.HandleEvent(e);
-                    lootTracker.HandleEvent(e);
+                    var e = parser.ParseLine(line);
+                    if (e != null)
+                    {
+                        charTracker.HandleEvent(e);
+                        fightTracker.HandleEvent(e);
+                        lootTracker.HandleEvent(e);
+                    }
+                }
+                catch (Exception ex)
+                {
+                    LogInfo("Error: " + ex.Message);                    
+                    LogInfo("Last Line: " + line);
                 }
             };
 
@@ -440,7 +448,7 @@ namespace LogSync
             catch (Exception ex)
             {
                 LogInfo("Error: " + ex.Message);
-                LogInfo("Last Line: " + reader.LastLine);
+                LogInfo("Closing " + path);
             }
             //LogInfo("Closing " + path); // this log message can occur after the form has been disposed
             if (open.Server != null)
@@ -613,7 +621,14 @@ namespace LogSync
 
         private void LogInfo(string text)
         {
-            textLog.AppendText(text + "\r\n");
+            if (InvokeRequired)
+            {
+                Invoke(() => textLog.AppendText(text + "\r\n"));
+            }
+            else
+            {
+                textLog.AppendText(text + "\r\n");
+            }
         }
 
         private void ViewFight(FightInfo f)

@@ -20,7 +20,7 @@ namespace EQLogParser.Helpers
 
     /// <summary>
     /// A log reader that creates a background task for reading.
-    /// Lines are passed to a delegate for further processing.
+    /// When new log lines are available they will be passed to a delegate for further processing.
     /// Reader will sleep for 100ms whenever it reaches the end of the file before resuming.
     /// </summary>
     public class BackgroundLogReader
@@ -34,15 +34,15 @@ namespace EQLogParser.Helpers
         private readonly Action<string> handler;
         private double percent;
         private double elapsed;
-        private string lastLine;
 
         public double Percent => percent;
         public double Elapsed => elapsed;
-        public string LastLine => lastLine;
 
         /// <summary>
         /// Create a new instance of the background log reader.
         /// </summary>
+        /// <param name="handler">Handler for processing log lines as they are read.</param>
+        /// <param name="progress">Handler for receiving progress notifications.</param>
         public BackgroundLogReader(string path, CancellationToken ct, Action<string> handler, IProgress<LogReaderStatus> progress = null)
         {
             this.cancellationToken = ct;
@@ -66,7 +66,8 @@ namespace EQLogParser.Helpers
         /// </summary>
         public Task Start()
         {
-            return Task.Factory.StartNew(Run, TaskCreationOptions.LongRunning);
+            //return Task.Factory.StartNew(Run, TaskCreationOptions.LongRunning);
+            return Task.Run(Run);
         }
 
         /// <summary>
@@ -106,7 +107,6 @@ namespace EQLogParser.Helpers
                     }
 
                     // process line
-                    lastLine = line;
                     handler(line);
                     count += 1;
                 }

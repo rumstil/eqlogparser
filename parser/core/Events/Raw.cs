@@ -6,6 +6,7 @@ namespace EQLogParser
     /// <summary>
     /// Represents a raw log line with the timestamp and text split up. 
     /// This is used as the input for all other parsers.
+    /// Contains "Player", "Text" and "Timestamp" fields.
     /// </summary>
     public class LogRawEvent : LogEvent
     {

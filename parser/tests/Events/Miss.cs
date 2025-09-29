@@ -24,14 +24,25 @@ namespace EQLogParserTests.Event
         }
 
         [Fact]
-        public void Parse_With_Mod()
+        public void Parse_Own_Mod()
         {
-            var miss = Parse("You try to shoot a sarnak conscript, but miss! (Double Bow Shot)");
+            var miss = Parse("You try to hit a sarnak conscript, but miss! (Riposte)");
             Assert.NotNull(miss);
             Assert.Equal("A sarnak conscript", miss.Target);
             Assert.Equal(PLAYER, miss.Source);
             Assert.Equal("miss", miss.Type);
-            //Assert.Equal(LogEventMod.Double_Bow_Shot, miss.Mod);
+            Assert.Equal(LogEventMod.Riposte, miss.Mod);
+        }
+
+        [Fact]
+        public void Parse_Other_Mod()
+        {
+            var miss = Parse("Avatar of the Council tries to hit Rumstil, but misses! (Rampage)");
+            Assert.NotNull(miss);
+            Assert.Equal("Avatar of the Council", miss.Source);
+            Assert.Equal("Rumstil", miss.Target);
+            Assert.Equal("miss", miss.Type);
+            Assert.Equal(LogEventMod.Rampage, miss.Mod);
         }
 
         [Fact]
@@ -83,5 +94,17 @@ namespace EQLogParserTests.Event
             Assert.Equal(PLAYER, miss.Target);
             Assert.Equal("invul", miss.Type);
         }
+
+        [Fact]
+        public void Parse_Invul_Other()
+        {
+            var miss = Parse("Brood Architect Hazuri tries to bite Rumstil, but Rumstil is INVULNERABLE! (Strikethrough Flurry)");
+            Assert.NotNull(miss);
+            Assert.Equal("Brood Architect Hazuri", miss.Source);
+            Assert.Equal("Rumstil", miss.Target);
+            Assert.Equal("invul", miss.Type);
+        }
+
+
     }
 }

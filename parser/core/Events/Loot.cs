@@ -4,6 +4,14 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
+/*
+
+2022-04-22
+- Added messaging when a rogue uses the pick pocketing skill
+
+
+*/
+
 namespace EQLogParser
 {
     /// <summary>

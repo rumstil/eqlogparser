@@ -220,16 +220,16 @@ namespace EQLogParser
                 FirstAction = miss.Timestamp;
             LastAction = miss.Timestamp;
 
-            if (miss.Spell != null)
-            {
-                if (miss.Source == Name)
-                {
-                    var spell = AddSpell(miss.Spell, "hit");
-                    spell.ResistCount += 1;
-                }
-                // don't count spell resist/invul in defense stats
-                return;
-            }
+            //if (miss.Spell != null)
+            //{
+            //    if (miss.Source == Name)
+            //    {
+            //        var spell = AddSpell(miss.Spell, "hit");
+            //        spell.ResistCount += 1;
+            //    }
+            //    // don't count spell resist/invul in defense stats
+            //    return;
+            //}
 
             if (miss.Source == Name)
             {

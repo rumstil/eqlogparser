@@ -30,11 +30,19 @@ namespace EQLogParser
     /// </summary>
     public class LogMissEvent : LogEvent
     {
+        /// <summary>
+        /// The PC or NPC that attempted the attack.
+        /// </summary>
         public string Source;
+        /// <summary>
+        /// The PC or NPC that was the target of the attack.
+        /// </summary>
         public string Target;
+        /// <summary>
+        /// The type of miss. e.g. miss, dodge, parry, riposte, block, invul, rune, etc...
+        /// </summary>
         public string Type;
         public LogEventMod Mod;
-        public string Spell;
 
         public override string ToString()
         {
@@ -88,7 +96,9 @@ namespace EQLogParser
         private static LogEventMod ParseMod(string text)
         {
             LogEventMod mod = 0;
-            var parts = text.ToLower().Split(' ');
+            text = text.ToLower();
+            text = text.Replace("double bow shot", "doublebow"); // multi word mod won't split properly
+            var parts = text.Split(' ');
             for (int i = 0; i < parts.Length; i++)
             {
                 switch (parts[i])
@@ -104,6 +114,12 @@ namespace EQLogParser
                         break;
                     case "strikethrough":
                         mod |= LogEventMod.Strikethrough;
+                        break;
+                    case "rampage":
+                        mod |= LogEventMod.Rampage;
+                        break;
+                    case "wild":
+                        mod |= LogEventMod.Wild_Rampage;
                         break;
                     default:
                         break;

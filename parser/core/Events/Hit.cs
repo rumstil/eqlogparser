@@ -56,9 +56,21 @@ namespace EQLogParser
     /// </summary>
     public class LogHitEvent : LogEvent
     {
+        /// <summary>
+        /// The PC or NPC causing the damage.
+        /// </summary>
         public string Source;
+        /// <summary>
+        /// The PC or NPC receiving the damage.
+        /// </summary>
         public string Target;
+        /// <summary>
+        /// Total amount of damage inflicted.
+        /// </summary>
         public int Amount;
+        /// <summary>
+        /// The type of damage. e.g. hit, slash, crush, dd (direct damage), dot (damage over time), etc...
+        /// </summary>
         public string Type;
         public LogEventMod Mod;
         public string Spell;

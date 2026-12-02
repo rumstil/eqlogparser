@@ -90,7 +90,7 @@ namespace EQLogParser
                     var fields = line.Split('^');
 
                     // the file format occasionally changes and shouldn't be loaded with incorrect field indexes
-                    if (fields.Length != 165)
+                    if (fields.Length != 166)
                         break;
 
                     var spell = new SpellInfo();

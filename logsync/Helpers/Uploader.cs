@@ -14,6 +14,7 @@ namespace LogSync
 {
     /// <summary>
     /// This class handles sending data to the raidloot.com website.
+    /// Not thread-safe: all methods should be called from the UI thread (await continuations resume there too).
     /// </summary>
     public class Uploader : IDisposable  
     {
@@ -25,7 +26,10 @@ namespace LogSync
         private HttpClient httpClient;
         private string uploadUrl = "https://www.raidloot.com";
         //private string uploadUrl = "http://localhost:61565";
-        private HashSet<string> uploadLog;
+        private HashSet<string> completed;
+        // uploads currently in flight, so a second request for the same fight joins the first instead of sending a duplicate
+        private Dictionary<string, Task<bool>> pending;
+        private Task<bool> hello;
         private string privateKey;
         private Action<string> logger;
         
@@ -34,7 +38,8 @@ namespace LogSync
         {
             httpClient = new HttpClient();
             httpClient.DefaultRequestHeaders.Add("User-Agent", "LogSync v1");
-            uploadLog = new HashSet<string>();
+            completed = new HashSet<string>();
+            pending = new Dictionary<string, Task<bool>>();
             this.logger = logger;
         }
 
@@ -53,7 +58,15 @@ namespace LogSync
         /// <summary>
         /// Initialize the privateKey and perform a version compatibility check using the User-Agent header.
         /// </summary>
-        public async Task<bool> Hello(IConfigAdapter config)
+        public Task<bool> Hello(IConfigAdapter config)
+        {
+            // if a check is already running then share it rather than starting another
+            if (hello == null || hello.IsCompleted)
+                hello = HelloCore(config);
+            return hello;
+        }
+
+        private async Task<bool> HelloCore(IConfigAdapter config)
         {
             privateKey = config.Read("privateKey");
             if (String.IsNullOrEmpty(privateKey))
@@ -78,15 +91,40 @@ namespace LogSync
             }
         }
 
-        public async Task<bool> UploadFight(FightInfo f)
+        public Task<bool> UploadFight(FightInfo f)
         {
             // don't upload the same thing multiple times
-            if (uploadLog.Contains(f.ID))
+            if (completed.Contains(f.ID))
             {
                 logger("Already uploaded " + f.Name);
-                return true;
+                return Task.FromResult(true);
             }
 
+            // if this fight is already being uploaded then share the result of that upload
+            if (pending.TryGetValue(f.ID, out var task))
+                return task;
+
+            task = UploadFightTracked(f);
+            // a task that already completed synchronously has nothing to share (and its finally block has already run)
+            if (!task.IsCompleted)
+                pending[f.ID] = task;
+            return task;
+        }
+
+        private async Task<bool> UploadFightTracked(FightInfo f)
+        {
+            try
+            {
+                return await UploadFightCore(f);
+            }
+            finally
+            {
+                pending.Remove(f.ID);
+            }
+        }
+
+        private async Task<bool> UploadFightCore(FightInfo f)
+        {
             logger("Uploading " + f.Name);
             var json = JsonSerializer.Serialize(f);
             //File.WriteAllText(Environment.GetFolderPath(Environment.SpecialFolder.Desktop) + "\\sample.json", json);
@@ -97,7 +135,7 @@ namespace LogSync
                 var result = await httpClient.PostAsync(uploadUrl + "/logs/fight", content);
                 if (result.IsSuccessStatusCode)
                 {
-                    uploadLog.Add(f.ID);
+                    completed.Add(f.ID);
                     //logger("Upload completed.");
                     return true;
                 }
@@ -114,7 +152,10 @@ namespace LogSync
             }
         }
 
-        public async Task<bool> UploadLoot(List<LootInfo> items)
+        /// <summary>
+        /// Upload a batch of loot. The caller must not modify the list until the returned task completes.
+        /// </summary>
+        public async Task<bool> UploadLoot(IReadOnlyList<LootInfo> items)
         {
             logger("Uploading " + items.Count + " item drops");
             var json = JsonSerializer.Serialize(items);

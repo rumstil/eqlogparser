@@ -21,7 +21,13 @@ namespace LogSync
     {
         private readonly IConfigAdapter config;
         //private readonly SynchronizationContext syncContext;
-        private CancellationTokenSource cancellationSource;
+        private LogSession session;
+        // tracks sessions that are still shutting down so a new session doesn't start until the old one has fully exited
+        private Task stopping = Task.CompletedTask;
+        private bool closeReady;
+        private bool closePending;
+        private bool manualUploadBusy;
+        private bool lootUploading;
         private SpellParser spells;
         private List<FightInfo> fightList;
         private List<FightInfo> fightListSearchResults;
@@ -74,15 +80,36 @@ namespace LogSync
 
         private async void MainForm_FormClosing(object sender, FormClosingEventArgs e)
         {
-            // the background task can finish after the form is disposed -- any attempts to update this form will then produce an exception
-            // ideally we should be keeping an counter of background tasks and waiting until it returns to 0
-            if (cancellationSource != null)
-            {
-                cancellationSource.Cancel();
-                await Task.Delay(500);
-                //while (ActiveTasks > 0)
-                //    await Task.Delay(100);
-            }
+            // second pass: the session has been shut down, let the form close
+            if (closeReady)
+                return;
+
+            // FormClosing can't be awaited, so cancel this close, shut down the session, then close again.
+            // this guarantees the reader has exited (and the player list was saved) before the form is disposed.
+            e.Cancel = true;
+            if (closePending)
+                return;
+            closePending = true;
+
+            StopSession();
+            // don't let a stuck reader hold the app open forever
+            await Task.WhenAny(stopping, Task.Delay(5000));
+
+            closeReady = true;
+            Close();
+        }
+
+        /// <summary>
+        /// Stop the current session (if any). The shutdown is tracked by the <see cref="stopping"/> task.
+        /// </summary>
+        private void StopSession()
+        {
+            if (session == null)
+                return;
+
+            var old = session;
+            session = null;
+            stopping = Task.WhenAll(stopping, old.StopAsync());
         }
 
         private void MainForm_KeyDown(object sender, KeyEventArgs e)
@@ -113,9 +140,27 @@ namespace LogSync
 
         private async void btnUpload_Click(object sender, EventArgs e)
         {
+            // ignore clicks (and held-down space key repeats) while a manual upload is already running
+            if (manualUploadBusy)
+                return;
+
+            manualUploadBusy = true;
+            btnUpload.Enabled = false;
+            try
+            {
+                await UploadSelected();
+            }
+            finally
+            {
+                manualUploadBusy = false;
+                btnUpload.Enabled = true;
+            }
+        }
+
+        private async Task UploadSelected()
+        {
             if (!uploader.IsReady)
             {
-                // to avoid reentrancy issues we should probably abort after creating a continuation
                 await uploader.Hello(config);
                 return;
             }
@@ -329,62 +374,31 @@ namespace LogSync
         /// </summary>
         private async void WatchFile(string path)
         {
-            if (!File.Exists(path))
+            if (!File.Exists(path) || closePending)
                 return;
 
-            if (String.IsNullOrEmpty(LogOpenEvent.GetPlayerFromFileName(path)))
+            LogSession next;
+            try
             {
-                LogInfo($"Cannot open {path} because it doesn't use the standard naming convention.");
+                next = new LogSession(path, spells, config);
+            }
+            catch (ArgumentException ex)
+            {
+                LogInfo(ex.Message);
                 return;
             }
 
-            // cancel previous log parsing task
-            if (cancellationSource != null)
-            {
-                cancellationSource.Cancel();
-                await Task.Delay(600);
-            }
+            // stop the previous session and wait until its reader has exited.
+            // once stopped it raises no more events, so its fights can't leak into the new list.
+            StopSession();
+            // claim the slot so that if WatchFile is called again while we're waiting, only the newest call wins
+            session = next;
+            await stopping;
+            if (session != next || closePending)
+                return;
 
             // always disable auto uploads when opening a file to avoid accidentally uploading a lot of data
             chkAutoUpload.Checked = chkAutoUpload.Enabled = false;
-
-            // we don't know where to find the spell_us.txt file until we open a log file
-            // spells should be one folder down from the log folder
-            if (!spells.IsReady)
-            {
-                var spellpath = Path.GetDirectoryName(path) + @"\..\spells_us.txt";
-                if (File.Exists(spellpath))
-                {
-                    LogInfo("Loading " + spellpath);
-                    spells.Load(spellpath);
-                    if (!spells.IsReady)
-                        LogInfo("spells_us.txt could not be loaded. Class detection and buff tracking will not work properly.");
-                }
-                else
-                {
-                    LogInfo("spells_us.txt not found. Class detection and buff tracking will not work properly.");
-                }
-            }
-
-            config.Write("filename", path);
-            LogInfo("Loading " + path);
-            var open = LogOpenEvent.FromFileName(path);
-            var parser = new LogParser();
-            parser.Player = open.Player;
-
-            // reset the trackers by creating new ones
-            var charTracker = new CharTracker(spells);
-            charTracker.Files = new FileService(Path.GetDirectoryName(path) + @"\..\");
-            charTracker.HandleEvent(open);
-            charTracker.ImportPlayers(config.Read("chars:" + open.Server));
-
-            var fightTracker = new FightTracker(spells, charTracker);
-            fightTracker.OnFightFinished += x => BeginInvoke(() => AddFight(x));
-            fightTracker.HandleEvent(open);
-            
-            var lootTracker = new LootTracker();
-            lootTracker.OnLoot += x => BeginInvoke(() => AddLoot(x));
-            lootTracker.HandleEvent(open);
 
             // reset UI
             lvFights.VirtualListSize = 0;
@@ -393,67 +407,19 @@ namespace LogSync
             toolStripStatusLabel1.Text = "-";
             toolStripStatusLabel2.Text = "-";
 
-            // read roster files to assist player tracking
-            if (!String.IsNullOrEmpty(open.Server))
-            {
-                var files = new DirectoryInfo(Path.GetDirectoryName(path)).Parent
-                    .GetFiles("*_" + open.Server + "-*.txt")
-                    .Where(x => x.CreationTime > DateTime.Today.AddDays(-14))
-                    .Take(20);
-                var roster = RosterParser.Load(files);
-                foreach (var who in roster)
-                    charTracker.HandleEvent(who);
-            }
+            config.Write("filename", path);
+            LogInfo("Loading " + path);
 
-            // all tracker processing in this handler runs in a background thread 
-            // and any UI access must be marshalled to the main thread (Invoke/BeginInvoke)
-            Action<string> handler = line =>
-            {
-                try
-                {
-                    var e = parser.ParseLine(line);
-                    if (e != null)
-                    {
-                        charTracker.HandleEvent(e);
-                        fightTracker.HandleEvent(e);
-                        lootTracker.HandleEvent(e);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    LogInfo("Error: " + ex.Message);                    
-                    LogInfo("Last Line: " + line);
-                }
-            };
-
-            // this event runs in the main app thread
-            // https://stackoverflow.com/questions/661561/how-do-i-update-the-gui-from-another-thread/18033198#18033198
-            var progress = new Progress<LogReaderStatus>(p =>
+            // session events are raised on the UI thread so no Invoke/BeginInvoke is needed
+            next.FightFinished += AddFight;
+            next.LootFound += AddLoot;
+            next.Message += LogInfo;
+            next.ProgressChanged += p =>
             {
                 toolStripStatusLabel1.Text = p.Percent.ToString("P0") + " " + p.Notes;
-                var completed = p.Percent > 0.99;
-                chkAutoUpload.Enabled = completed;
-            });
-            cancellationSource = new CancellationTokenSource();
-            var reader = new BackgroundLogReader(path, cancellationSource.Token, handler, progress);
-            try
-            {
-                await reader.Start();
-            }
-            catch (Exception ex)
-            {
-                LogInfo("Error: " + ex.Message);
-                LogInfo("Closing " + path);
-            }
-            //LogInfo("Closing " + path); // this log message can occur after the form has been disposed
-            if (open.Server != null)
-            {
-                // save a list of players so that we have better information next time we run the parser
-                var players = charTracker.ExportPlayers();
-                config.Write("chars:" + open.Server, players);
-            }
-
-            //await ProcessLogFileAsync(path);
+                chkAutoUpload.Enabled = p.Percent > 0.99;
+            };
+            next.Start();
         }
 
         /*
@@ -593,7 +559,8 @@ namespace LogSync
         {
             if (InvokeRequired)
             {
-                Invoke(() => textLog.AppendText(text + "\r\n"));
+                // BeginInvoke so a background caller never blocks waiting on the UI thread
+                BeginInvoke(() => textLog.AppendText(text + "\r\n"));
             }
             else
             {
@@ -634,17 +601,29 @@ namespace LogSync
 
         private async Task<bool> UploadLoot()
         {
-            if (!uploader.IsReady)
+            // only one loot upload at a time -- anything that arrives meanwhile goes out with the next batch
+            if (!uploader.IsReady || lootUploading)
                 return false;
 
             if (lootList.Count == 0)
                 return true;
 
-            var result = await uploader.UploadLoot(lootList);
-            if (result)
-                lootList.Clear();
-
-            return result;
+            // swap in a fresh list so loot that arrives during the upload isn't lost when the batch completes
+            var batch = lootList;
+            lootList = new List<LootInfo>();
+            lootUploading = true;
+            try
+            {
+                var result = await uploader.UploadLoot(batch);
+                // put a failed batch back at the front so it's retried with the next upload
+                if (!result)
+                    lootList.InsertRange(0, batch);
+                return result;
+            }
+            finally
+            {
+                lootUploading = false;
+            }
         }
 
         private async Task<bool> UploadFight(FightInfo f)

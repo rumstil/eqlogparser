@@ -91,6 +91,14 @@ namespace LogSync
             }
         }
 
+        /// <summary>
+        /// Allow a fight to be uploaded again (e.g. after it has been renamed).
+        /// </summary>
+        public void Forget(string id)
+        {
+            completed.Remove(id);
+        }
+
         public Task<bool> UploadFight(FightInfo f)
         {
             // don't upload the same thing multiple times
